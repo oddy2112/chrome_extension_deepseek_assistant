@@ -44,8 +44,23 @@ Security properties:
   article text is used, with scripts, styles, navigation, footers, and
   asides stripped and whitespace collapsed.
 - Ask a question in the box at the bottom, or tap a quick-action chip:
-  *Summarize (5 bullets)*, *Explain Simply*, *Key Takeaways*,
-  *Spot Issues / Red Flags*.
+  *Summarize (5 bullets)*, *Explain Simply*, *Key Takeaways*, and
+  *Spot Issues / Red Flags* (concise, quote-backed bullets).
+- Smaller action chips (highlight text on the page first where noted):
+  - *Draft reply* — drafts a reply to your highlighted text, or to the
+    main message/post on the page if nothing is highlighted (two tones).
+  - *Search text* — opens a DuckDuckGo search tab for the highlighted
+    text. The selection is sent only to that search engine, only on click.
+  - *Verify text* — opens a Google “fact check” search tab for the
+    highlighted text **and** asks DeepSeek for a claim-by-claim assessment
+    (the model states plainly that it cannot browse live; the search tab
+    is the live source). The excerpt is also sent to DeepSeek on click.
+  - *Debate page* — interactive Devil's Advocate: argues the strongest
+    opposing position to the page, then challenges you; reply in the chat
+    to continue the debate.
+  - *Cheapest UK* — opens a Google shopping search for UK new & used
+    prices for the highlighted item. (Prices are live search results;
+    DeepSeek itself does not browse.)
 - **Include page text** is sent with the **first** message of a conversation
   (or after you press Refresh), then kept in the conversation history —
   follow-ups never re-send the whole page. The badge above the chat shows
@@ -176,8 +191,13 @@ in right now (UTC).
   text and press Refresh.
 - **401 / authentication errors** — your key is missing or invalid. Re-enter
   it in Settings (leave the field blank to keep the saved key).
-- **Empty or truncated answers** — raise *Max page-text characters* or the
-  conversation window in Settings, or ask a narrower question.
+- **Empty or truncated answers** — models sometimes spend their whole
+  output budget on internal reasoning and return no visible text. The
+  panel now retries once automatically with a larger output budget (and
+  surfaces reasoning text as a last resort); usage from both attempts is
+  counted. If it persists, raise *Max page-text characters* or the
+  conversation window in Settings, ask a narrower question, or switch
+  models.
 - **Costs higher than expected** — check the Peak badge; during peak
   windows every rate doubles. Waiting for off-peak or using
   `deepseek-flash` with Thinking off is the cheapest combination.

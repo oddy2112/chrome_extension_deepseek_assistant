@@ -321,6 +321,19 @@ function extractPageText() {
   return { mode: "page", title: document.title || "", url: sourceUrl, text: best || "" };
 }
 
+/* Selection-only extraction for the highlighted-text actions
+   (Search / Verify / Cheapest / Draft). Self-contained like
+   extractPageText: serialized and run in the page on explicit click. */
+function extractSelectionText() {
+  try {
+    var sel = window.getSelection();
+    if (!sel) return "";
+    return sel.toString().replace(/\s+/g, " ").trim();
+  } catch (e) {
+    return "";
+  }
+}
+
 /* The "tabs" permission (used only to learn the active tab's URL) plus a
    * runtime request for that one origin are what make page reading work
    * reliably: the temporary "activeTab" grant from clicking the toolbar
@@ -429,17 +442,9 @@ async function findActiveTabCandidates() {
   return candidates;
 }
 
-function runExtraction(tabId) {
-  return chrome.scripting.executeScript({
-    target: { tabId: tabId },
-    func: extractPageText
-  });
-}
-
-async function loadPageContext() {
-  if (!hasExtensionStorage || !chrome.scripting || !chrome.tabs) {
-    throw new Error("Page reading is only available inside the Chrome extension panel.");
-  }
+/* Run an extraction function on the best active-tab candidate, handling
+   candidate detection and the per-site permission request + one retry. */
+async function runOnActiveTab(func) {
   var candidates = await findActiveTabCandidates();
   if (!candidates.length) {
     throw new Error("No active tab found. Click a web page first, then press Refresh page again.");
@@ -459,26 +464,36 @@ async function loadPageContext() {
     }
     throw new Error("This page cannot be read: the active tab detected is " + detected + ". Restricted pages (chrome://, chrome-extension://, view-source:, about:) block extension access. Switch to a normal http/https page tab in the same window, then press Refresh page again.");
   }
-  var results;
+  function run() {
+    return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: func });
+  }
   try {
-    results = await runExtraction(tab.id);
+    return await run();
   } catch (err) {
     if (!isHostAccessError(err)) throw err;
     /* No usable grant for this tab/origin yet — ask Chrome to prompt for
-       this exact site (still inside the click that triggered Refresh). */
+       this exact site (still inside the click that triggered it). */
     var granted = await requestOriginAccess(pattern);
+    var originLabel = pattern.replace(/\/\*$/, "");
     if (!granted) {
-      throw new Error("Access to " + pattern.replace(/\/\*$/, "") + " was not granted, so the page cannot be read. You can approve the site-access prompt on the next Refresh, or click the DeepSeek toolbar icon while on that tab (temporary one-tab access), then press Refresh page again.");
+      throw new Error("Access to " + originLabel + " was not granted, so the page cannot be read. You can approve the site-access prompt on the next Refresh, or click the DeepSeek toolbar icon while on that tab (temporary one-tab access), then press Refresh page again.");
     }
     try {
-      results = await runExtraction(tab.id);
+      return await run();
     } catch (retryErr) {
       if (isHostAccessError(retryErr)) {
-        throw new Error("Access to " + pattern.replace(/\/\*$/, "") + " is still not effective for this tab. Reload this extension at chrome://extensions, reopen the page tab, and press Refresh page again.");
+        throw new Error("Access to " + originLabel + " is still not effective for this tab. Reload this extension at chrome://extensions, reopen the page tab, and press Refresh page again.");
       }
       throw retryErr;
     }
   }
+}
+
+async function loadPageContext() {
+  if (!hasExtensionStorage || !chrome.scripting || !chrome.tabs) {
+    throw new Error("Page reading is only available inside the Chrome extension panel.");
+  }
+  var results = await runOnActiveTab(extractPageText);
   var res = results && results[0] && results[0].result;
   if (!res || !res.text) {
     throw new Error("No readable text found on this page. Restricted pages (such as chrome://) cannot be read; try a normal web page, or highlight some text and refresh.");
@@ -492,6 +507,91 @@ async function loadPageContext() {
   forceIncludeNext = true;
   updateContextUI();
   return pageContext;
+}
+
+/* Highlighted-text helpers for the Search / Verify / Cheapest / Draft
+   actions. The selection is read only when one of those buttons is
+   clicked. Search-style actions open a browser tab (selection goes to
+   that search engine, on your explicit click, and nowhere else);
+   Verify additionally sends the excerpt to DeepSeek for claim-by-claim
+   assessment. */
+async function getSelectionText() {
+  var results = await runOnActiveTab(extractSelectionText);
+  var s = results && results[0] && results[0].result;
+  return typeof s === "string" ? s.trim() : "";
+}
+
+async function requireSelection(actionLabel) {
+  var sel = "";
+  try {
+    sel = await getSelectionText();
+  } catch (e) {
+    setStatus(e.message, true);
+    return "";
+  }
+  if (!sel) {
+    setStatus("Highlight some text on the page first, then click “" + actionLabel + "” again.", true);
+  }
+  return sel;
+}
+
+async function openSearchTab(url) {
+  if (typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.create) {
+    await chrome.tabs.create({ url: url });
+  } else {
+    window.open(url, "_blank");
+  }
+}
+
+async function draftReplyFlow() {
+  if (generating) return;
+  var sel = "";
+  try { sel = await getSelectionText(); } catch (e) { sel = ""; }
+  var prompt;
+  if (sel) {
+    prompt = "Draft a reply to this highlighted text. Give two versions: " +
+      "(1) polite/professional, (2) brief/friendly. Keep each under 120 words " +
+      "and match the language of the highlighted text.\n\n<page_context>\n" +
+      sanitizeForContext(sel.slice(0, 3000)) + "\n</page_context>";
+  } else {
+    prompt = "Draft a reply to the main message, post, email or question on this page. " +
+      "Give two versions: (1) polite/professional, (2) brief/friendly. Keep each under 120 words.";
+  }
+  sendQuestion(prompt);
+}
+
+async function searchSelectionFlow() {
+  if (generating) return;
+  var sel = await requireSelection("Search text");
+  if (!sel) return;
+  await openSearchTab("https://duckduckgo.com/?q=" + encodeURIComponent(sel.slice(0, 180)));
+  setStatus("Opened a web search for your highlighted text in a new tab.");
+}
+
+async function verifySelectionFlow() {
+  if (generating) return;
+  var sel = await requireSelection("Verify text");
+  if (!sel) return;
+  var query = "\"" + sel.slice(0, 150).replace(/"/g, "") + "\" fact check";
+  await openSearchTab("https://www.google.com/search?q=" + encodeURIComponent(query));
+  setStatus("Opened fact-check search results; asking DeepSeek to assess the claims as well…");
+  var prompt = "Verify the highlighted text below. You cannot browse the live web — a search " +
+    "tab with sources has been opened alongside for live checking. Break the text into " +
+    "individual factual claims. For each claim give: verdict (supported / contradicted / " +
+    "unverifiable from the text alone), why, and what evidence would confirm or refute it. " +
+    "Flag exaggeration, missing context, or misleading framing. End with an overall " +
+    "reliability rating (High / Mixed / Low) in one line.\n\n<page_context>\n" +
+    sanitizeForContext(sel.slice(0, 3000)) + "\n</page_context>";
+  sendQuestion(prompt);
+}
+
+async function cheapestSelectionFlow() {
+  if (generating) return;
+  var sel = await requireSelection("Cheapest UK");
+  if (!sel) return;
+  var query = sel.slice(0, 150) + " cheapest price UK used new buy";
+  await openSearchTab("https://www.google.com/search?q=" + encodeURIComponent(query));
+  setStatus("Opened UK shopping search (new & used) for: " + sel.slice(0, 60) + (sel.length > 60 ? "…" : ""));
 }
 
 /* ------------------------------------------------------------------ *
@@ -652,13 +752,13 @@ function legacyCopy(text) {
 /* ------------------------------------------------------------------ *
  * DeepSeek API call with AbortController
  * ------------------------------------------------------------------ */
-async function callDeepSeek(apiMessages, signal) {
+async function callDeepSeek(apiMessages, signal, maxTokensOverride) {
   var body = {
     model: settings.model,
     messages: apiMessages,
     stream: false,
     temperature: 0.3,
-    max_tokens: settings.thinking ? 4096 : 1024
+    max_tokens: maxTokensOverride || (settings.thinking ? 4096 : 2048)
   };
   if (settings.thinking) {
     body.thinking = { type: "enabled" };
@@ -743,16 +843,47 @@ async function sendQuestion(question) {
   }, 180000);
 
   try {
-    var data = await callDeepSeek(apiMessages, activeAbort.signal);
+    /* Empty content happens when the model spends its whole output
+       budget on internal reasoning (seen with Spot Issues). Retry once
+       with a larger budget, accumulate usage across attempts, and as a
+       last resort surface any reasoning text instead of failing. */
+    var data = null, answer = "", reasoningText = "";
+    var maxOverride = null;
+    var uPrompt = 0, uCompletion = 0, uHit = 0, uMiss = 0, missSeen = false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      data = await callDeepSeek(apiMessages, activeAbort.signal, maxOverride);
+      var choice0 = (data && data.choices && data.choices[0]) || {};
+      var msg0 = choice0.message || {};
+      answer = (msg0.content || "").trim();
+      reasoningText = msg0.reasoning_content || "";
+      var u0 = (data && data.usage) || {};
+      uPrompt += Number(u0.prompt_tokens) || 0;
+      uCompletion += Number(u0.completion_tokens) || 0;
+      uHit += Number(u0.prompt_cache_hit_tokens) || 0;
+      if (u0.prompt_cache_miss_tokens != null) {
+        missSeen = true;
+        uMiss += Number(u0.prompt_cache_miss_tokens) || 0;
+      }
+      if (answer) break;
+      if (attempt === 0) {
+        maxOverride = 4096;
+        setStatus("The model returned an empty response — retrying once with a larger output budget…");
+      }
+    }
     clearTimeout(abortTimer);
-
-    var choice = (data && data.choices && data.choices[0]) || {};
-    var msgObj = choice.message || {};
-    var answer = (msgObj.content || "").trim();
-    if (!answer) throw new Error("The API returned an empty response. Try again, or shorten your question.");
+    if (!answer && reasoningText.trim()) {
+      answer = reasoningText.trim();
+      reasoningText = "";
+    }
+    if (!answer) throw new Error("The API returned an empty response even after retrying with a larger output budget. Try again, shorten your question, or switch models in Settings.");
 
     var peak = isPeakWindow();
-    var usage = (data && data.usage) || {};
+    var usage = {
+      prompt_tokens: uPrompt,
+      completion_tokens: uCompletion,
+      prompt_cache_hit_tokens: uHit
+    };
+    if (missSeen) usage.prompt_cache_miss_tokens = uMiss;
     var t = usageTokens(usage);
     var cost = costForUsage(usage, settings.model, peak);
     var totalTok = t.prompt + t.completion;
@@ -769,7 +900,7 @@ async function sendQuestion(question) {
 
     var assistantMsg = {
       role: "assistant", content: answer,
-      reasoning: msgObj.reasoning_content || "",
+      reasoning: reasoningText || "",
       model: settings.model, cost: cost, peak: peak, tokens: totalTok
     };
     messages.push(assistantMsg);
@@ -1037,11 +1168,15 @@ function bindEvents() {
     if (activeAbort) activeAbort.abort();
   });
 
-  document.querySelectorAll(".chip").forEach(function (chip) {
+  document.querySelectorAll(".chip[data-prompt]").forEach(function (chip) {
     chip.addEventListener("click", function () {
       sendQuestion(chip.getAttribute("data-prompt") || "");
     });
   });
+  $("draftReplyBtn").addEventListener("click", draftReplyFlow);
+  $("searchSelBtn").addEventListener("click", searchSelectionFlow);
+  $("verifySelBtn").addEventListener("click", verifySelectionFlow);
+  $("cheapestBtn").addEventListener("click", cheapestSelectionFlow);
 
   $("refreshPageBtn").addEventListener("click", async function () {
     if (generating) return;

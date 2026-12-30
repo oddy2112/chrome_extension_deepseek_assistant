@@ -57,7 +57,12 @@
       <button class="chip" type="button" data-prompt="Summarize this page in exactly 5 bullet points.">Summarize (5 bullets)</button>
       <button class="chip" type="button" data-prompt="Explain this page simply, as if to a curious non-expert. Keep it short.">Explain Simply</button>
       <button class="chip" type="button" data-prompt="List the key takeaways from this page as short bullets.">Key Takeaways</button>
-      <button class="chip" type="button" data-prompt="Spot issues or red flags on this page: questionable claims, dark patterns, missing disclosures, or anything a careful reader should verify. Be specific and cite the relevant part of the page.">Spot Issues / Red Flags</button>
+      <button class="chip" type="button" data-prompt="Spot issues or red flags on this page. Reply with at most 7 bullets; each bullet: the issue, a short quote from the page, and why it matters. If you find none, say so plainly.">Spot Issues / Red Flags</button>
+      <button id="draftReplyBtn" class="chip chip-sm" type="button" title="Draft a reply to your highlighted text (or the main message on the page)">Draft reply</button>
+      <button id="searchSelBtn" class="chip chip-sm" type="button" title="Search the web for your highlighted text — opens a search tab">Search text</button>
+      <button id="verifySelBtn" class="chip chip-sm" type="button" title="Verify highlighted text — opens a fact-check search tab and asks DeepSeek to assess each claim">Verify text</button>
+      <button class="chip chip-sm" type="button" data-prompt="Act as a devil's advocate against this page: argue the strongest opposing position, steelman the other side, and stay specific to claims actually made on the page. End with one direct challenge question for me to answer. Keep it brisk — I will reply to continue the debate." title="Interactive Devil's Advocate — argue against this page, then reply to continue">Debate page</button>
+      <button id="cheapestBtn" class="chip chip-sm" type="button" title="Find the cheapest UK prices (used &amp; new) for your highlighted item — opens a shopping search tab">Cheapest UK</button>
     </div>
 
     <main id="messages" class="messages" aria-live="polite" aria-label="Chat messages">
