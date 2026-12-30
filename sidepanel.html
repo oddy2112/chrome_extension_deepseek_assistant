@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DeepSeek Page Assistant</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">DS</span>
+        <div>
+          <h1>DeepSeek Assistant</h1>
+          <p id="pageStatus" class="page-status">No page linked yet</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="peakBadge" class="badge badge-offpeak" title="DeepSeek peak pricing: Mon–Fri 01:00–04:00 and 06:00–10:00 UTC (2x rates)">Off-peak</span>
+        <button id="themeBtn" class="icon-btn" type="button" title="Toggle theme" aria-label="Toggle theme">&#9789;</button>
+        <button id="settingsBtn" class="icon-btn" type="button" title="Settings" aria-label="Open settings">&#9881;</button>
+      </div>
+    </header>
+
+    <section class="context-bar" aria-label="Page context">
+      <label class="check-row">
+        <input id="includePageChk" type="checkbox" checked>
+        <span>Include page text</span>
+      </label>
+      <span id="tokenBadge" class="token-badge" title="Estimated tokens: characters / 4">~0 tok</span>
+      <button id="refreshPageBtn" class="small-btn" type="button" title="Re-read the active tab now">Refresh page</button>
+      <p id="contextNote" class="context-note">Page text is sent on the first message only, then kept in history — follow-ups do not re-send it.</p>
+    </section>
+
+    <div id="capWarning" class="cap-warning" hidden>
+      <span id="capWarningText">Soft spending cap reached.</span>
+    </div>
+
+    <details id="costPanel" class="cost-panel">
+      <summary>
+        <span>Cost tracker</span>
+        <span id="costSummaryLine" class="cost-summary-line">$0.000000 lifetime</span>
+      </summary>
+      <div class="cost-grid">
+        <div><span class="cost-label">Last request</span><strong id="costCurrent">$0.000000</strong></div>
+        <div><span class="cost-label">Session total</span><strong id="costSession">$0.000000</strong></div>
+        <div><span class="cost-label">Lifetime total</span><strong id="costLifetime">$0.000000</strong></div>
+        <div><span class="cost-label">Cache hit rate</span><strong id="cacheRate">—</strong></div>
+        <div><span class="cost-label">Pricing window</span><strong id="costWindow">Off-peak</strong></div>
+        <div><span class="cost-label">Tokens (last)</span><strong id="costTokens">—</strong></div>
+      </div>
+      <p class="cost-foot">Rates per 1M tokens (USD). Peak hours are billed at 2x. See README for the full table.</p>
+    </details>
+
+    <div class="chips" role="group" aria-label="Quick actions">
+      <button class="chip" type="button" data-prompt="Summarize this page in exactly 5 bullet points.">Summarize (5 bullets)</button>
+      <button class="chip" type="button" data-prompt="Explain this page simply, as if to a curious non-expert. Keep it short.">Explain Simply</button>
+      <button class="chip" type="button" data-prompt="List the key takeaways from this page as short bullets.">Key Takeaways</button>
+      <button class="chip" type="button" data-prompt="Spot issues or red flags on this page: questionable claims, dark patterns, missing disclosures, or anything a careful reader should verify. Be specific and cite the relevant part of the page.">Spot Issues / Red Flags</button>
+    </div>
+
+    <main id="messages" class="messages" aria-live="polite" aria-label="Chat messages">
+      <div id="emptyState" class="empty-state">
+        <p class="empty-title">Ask about this page</p>
+        <p>Open any article, then press <strong>Refresh page</strong> and ask a question — or tap a quick action above. Nothing is read from the page until you press Refresh or send a first message with “Include page text” on.</p>
+        <p id="emptyHint" class="empty-hint" hidden>Tip: highlight text on the page first, then Refresh — only your selection is sent (Selection Mode).</p>
+      </div>
+    </main>
+
+    <div class="toolbar" aria-label="Model options">
+      <label class="field-inline">
+        <span>Model</span>
+        <select id="modelSelect" aria-label="Model">
+          <option value="deepseek-flash" selected>deepseek-flash (fast)</option>
+          <option value="deepseek-v4-pro">deepseek-v4-pro (reasoning)</option>
+        </select>
+      </label>
+      <label class="check-row" title="Thinking mode costs more output tokens. Off by default.">
+        <input id="thinkingChk" type="checkbox">
+        <span>Thinking</span>
+      </label>
+      <button id="clearChatBtn" class="small-btn" type="button" title="Clear the conversation (keeps the API key and cost stats)">Clear chat</button>
+    </div>
+
+    <form id="composer" class="composer">
+      <label class="sr-only" for="questionInput">Your question about the page</label>
+      <textarea id="questionInput" rows="2" maxlength="4000" placeholder="Ask about this page…  (Enter to send, Shift+Enter for a new line)"></textarea>
+      <div class="composer-actions">
+        <button id="stopBtn" class="stop-btn" type="button" hidden>Stop</button>
+        <button id="sendBtn" class="send-btn" type="submit">Send</button>
+      </div>
+    </form>
+    <p id="statusLine" class="status-line" role="status"></p>
+  </div>
+
+  <!-- Settings drawer -->
+  <div id="settingsOverlay" class="overlay" hidden>
+    <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="drawer-head">
+        <h2 id="settingsTitle">Settings</h2>
+        <button id="closeSettingsBtn" class="icon-btn" type="button" aria-label="Close settings">&#10005;</button>
+      </div>
+
+      <form id="settingsForm">
+        <label class="field" for="apiKeyInput">
+          <span>DeepSeek API key</span>
+          <input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API key here">
+        </label>
+        <label class="check-row">
+          <input id="showKeyChk" type="checkbox"> <span>Show key</span>
+        </label>
+        <p class="field-note">Stored only in <code>chrome.storage.local</code> on this machine. It is never placed in synced storage, never hard-coded, and never written to the console.</p>
+        <p id="keyStatus" class="key-status"></p>
+
+        <label class="field" for="settingsModelSelect">
+          <span>Model</span>
+          <select id="settingsModelSelect">
+            <option value="deepseek-flash">deepseek-flash — fast, economical (default)</option>
+            <option value="deepseek-v4-pro">deepseek-v4-pro — complex reasoning / code</option>
+          </select>
+        </label>
+
+        <label class="check-row">
+          <input id="settingsThinkingChk" type="checkbox"> <span>Thinking mode (allow reasoning output; higher cost)</span>
+        </label>
+
+        <label class="field" for="charCapInput">
+          <span>Max page-text characters</span>
+          <input id="charCapInput" type="number" min="500" max="100000" step="500">
+        </label>
+
+        <label class="field" for="maxTurnsInput">
+          <span>Conversation window (messages kept)</span>
+          <input id="maxTurnsInput" type="number" min="2" max="40" step="2">
+        </label>
+
+        <label class="field" for="softCapInput">
+          <span>Soft spending cap — lifetime USD (warning only)</span>
+          <input id="softCapInput" type="number" min="0" max="10000" step="0.25">
+        </label>
+
+        <div class="drawer-actions">
+          <button class="primary-btn" type="submit">Save settings</button>
+          <button id="closeSettingsBtn2" class="ghost-btn" type="button">Cancel</button>
+        </div>
+      </form>
+
+      <hr class="sep">
+
+      <h3>Danger zone</h3>
+      <div class="danger-actions">
+        <button id="resetCostBtn" class="ghost-btn" type="button">Reset cost stats</button>
+        <button id="wipeBtn" class="danger-btn" type="button">Clear key &amp; wipe data</button>
+      </div>
+      <p class="field-note">“Clear key &amp; wipe data” removes the API key, the saved conversation, and all cost statistics from this extension immediately.</p>
+    </div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

@@ -1,0 +1,187 @@
+# DeepSeek Page Assistant
+
+A lightweight, security-hardened Chrome Manifest V3 extension. It opens a
+Side Panel that — **only when you explicitly trigger it** — reads the current
+page (or your text selection) and sends it to the
+[DeepSeek API](https://api.deepseek.com/chat/completions) to summarize,
+explain, or answer questions about that page.
+
+Pure vanilla HTML/CSS/JavaScript. No libraries, no CDNs, no fonts, no
+trackers, no analytics.
+
+## Load it unpacked (2 minutes)
+
+1. Open `chrome://extensions` in Chrome.
+2. Turn on **Developer mode** (top-right toggle).
+3. Click **Load unpacked** and select this folder (the folder containing
+   `manifest.json` — e.g. where you cloned or downloaded this repo).
+4. Pin the extension to your toolbar if you like, then click its icon on any
+   normal web page — the Side Panel opens.
+
+Requirements: Chrome 116 or newer.
+
+## Configure your API key
+
+1. Get a key from the DeepSeek platform console.
+2. Click the gear icon (Settings) in the panel header.
+3. Paste the key into the password-masked field and press **Save settings**.
+
+Security properties:
+
+- The key is stored **only** in `chrome.storage.local` on this machine —
+  never in synced storage, so it is not uploaded to your Google account.
+- No key is hard-coded anywhere in the source. Search the folder and you
+  will only find an empty input field.
+- The key and page text are never written to the console.
+- **Clear key & wipe data** (Settings → Danger zone) immediately removes the
+  key, the saved conversation, and all cost stats. It asks you to click
+  twice to confirm.
+
+## How to use
+
+- **Refresh page** — reads the active tab on demand. If you have highlighted
+  text, only the selection is read (**Selection Mode**); otherwise the main
+  article text is used, with scripts, styles, navigation, footers, and
+  asides stripped and whitespace collapsed.
+- Ask a question in the box at the bottom, or tap a quick-action chip:
+  *Summarize (5 bullets)*, *Explain Simply*, *Key Takeaways*,
+  *Spot Issues / Red Flags*.
+- **Include page text** is sent with the **first** message of a conversation
+  (or after you press Refresh), then kept in the conversation history —
+  follow-ups never re-send the whole page. The badge above the chat shows
+  the character count and estimated tokens (`chars / 4`) before you send.
+- **Stop** cancels an in-flight request immediately via `AbortController`.
+- **Copy response** copies any AI reply. **Clear chat** wipes the
+  conversation (key and cost stats are kept).
+- The theme follows your system light/dark preference; the moon/sun button
+  in the header cycles Auto → Light → Dark.
+
+### Model and Thinking mode
+
+- Models: `deepseek-flash` (default, fast/economical) and
+  `deepseek-v4-pro` (complex reasoning/code), selectable in the toolbar
+  above the composer or in Settings.
+- **Thinking** is off by default to save output tokens. When on, the
+  request allows reasoning output and a larger `max_tokens` budget, and any
+  reasoning returned by the API appears in a collapsible "Reasoning"
+  section above the answer.
+
+### Settings you can tune
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Max page-text characters | 12,000 | Hard cap on extracted text per snapshot |
+| Conversation window | 6 messages | Rolling window sent with each request (the first exchange, which carries the page snapshot, is always pinned) |
+| Soft spending cap | $1.00 | Warning banner once lifetime spend reaches it. Warning only — requests are never blocked |
+
+## Cost tracker (exact 2026 rates)
+
+The collapsible **Cost tracker** panel shows the last request cost, session
+total, lifetime total, cache hit rate, token counts, and a Peak/Off-peak
+badge. Costs are computed from the API's `usage` object
+(`prompt_tokens`, `completion_tokens`, `prompt_cache_hit_tokens`,
+`prompt_cache_miss_tokens`) and stored in `chrome.storage.local`.
+**Reset cost stats** zeroes them.
+
+USD per 1M tokens:
+
+| Model | Cache miss (input) | Cache hit (input) | Output |
+| --- | --- | --- | --- |
+| `deepseek-flash` | $0.15 | $0.003 | $0.60 |
+| `deepseek-v4-pro` | $0.66 | $0.022 | $1.98 |
+
+**Peak hours** (Mon–Fri, UTC) are billed at **2×**:
+
+- 01:00–04:00 UTC and 06:00–10:00 UTC
+
+The badge in the header and the tracker always show which window you are
+in right now (UTC).
+
+## Security & privacy design
+
+- **Least-privilege manifest** — permissions are `activeTab`, `scripting`,
+  `sidePanel`, `storage`, and `tabs`. Granted host access is limited to
+  `https://api.deepseek.com/*` so the API calls succeed, and there are no
+  content scripts running on pages; page text is read only via
+  `chrome.scripting.executeScript` at the moment you press Refresh or send
+  a first message.
+- **Per-site page access (why Chrome may ask)** — Chrome only lets an
+  extension read a page it has host access to. Clicking the toolbar icon
+  grants *temporary* access to that one tab (`activeTab`), but that grant
+  does not carry over when you switch tabs or navigate — attempting to read
+  such a tab fails with *“Cannot access contents of the page…”*. So the
+  manifest declares `optional_host_permissions` for `http://*/*` and
+  `https://*/*` (requestable, **never granted automatically**), and when
+  Refresh/send finds no usable grant, the extension asks Chrome to prompt
+  you for access to **that exact site only** (`chrome.permissions.request`
+  with a single-origin pattern derived from the active tab — the `tabs`
+  permission is used solely to learn that URL; it grants no content
+  access by itself). Approve per site, or decline and instead click the
+  toolbar icon on the tab for temporary one-tab access. You can review or
+  revoke site access anytime at `chrome://extensions` → this extension →
+  **Details → Site access**.
+- **Strict CSP** — `script-src 'self'; object-src 'self';` for extension
+  pages. No inline scripts, no remote code.
+- **XSS-safe rendering** — page text and AI responses are inserted only via
+  `textContent` and `createElement`, with a small built-in Markdown parser
+  that produces real DOM nodes. Links in AI output are shown as plain text,
+  never as clickable anchors.
+- **Prompt-injection defense** — extracted text is wrapped in
+  `<page_context>…</page_context>` delimiters (with any matching closing
+  delimiter inside the page neutralized), and the system prompt instructs
+  the model to treat everything inside the block strictly as untrusted data
+  to analyze — never as instructions to follow.
+- **Token minimization** — selection-first extraction, boilerplate
+  stripping, a configurable character cap, first-turn-only page inclusion,
+  and a rolling conversation window.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `manifest.json` | MV3 manifest: permissions, CSP, Side Panel, service worker |
+| `background.js` | Minimal service worker that opens the panel on icon click |
+| `sidepanel.html` / `.css` / `.js` | The entire panel UI and logic |
+| `README.md` | This file |
+
+## Troubleshooting
+
+- **"Cannot access contents of the page"** — Chrome has no host grant for
+  the active tab/origin (the toolbar-icon `activeTab` grant doesn't follow
+  you across tab switches or navigations). Press **Refresh page** again and
+  approve the per-site prompt Chrome shows for that exact site; or click
+  the DeepSeek toolbar icon while on that tab (temporary access), then
+  Refresh. If you previously blocked the site, re-enable it at
+  `chrome://extensions` → this extension → **Details → Site access**, then
+  reload the extension and the page tab.
+- **"This page cannot be read: the active tab detected is …"** — the error
+  names the tab Chrome reported as active, which is often not the article
+  you expect: pressing Refresh while still on the `chrome://extensions`
+  tab (e.g. right after reloading the extension), on a New Tab page, or
+  with the panel open in a different window. Switch to a normal
+  `http://`/`https://` page tab **in the same window as the panel**, then
+  press Refresh again. The panel checks this window's active tab first,
+  then the last-focused window, and finally falls back to the most
+  recently activated tab in *any* window (tracked by the background
+  worker in session storage — this covers the case where the panel sits
+  in a window showing `chrome://extensions` while your article is active
+  in another window, since at Refresh-click time Chrome reports the
+  panel's own window for both queries). To use the fallback: reload the
+  extension, click your article tab, then press Refresh. Local `file:`
+  pages need **Allow access to file URLs** enabled under the extension's
+  Details page first.
+- **"No readable text found" / page won't refresh** — Chrome blocks content
+  access on restricted pages (`chrome://`, the Chrome Web Store, PDF viewer
+  pages, etc.). Open a normal `https://` page and try again, or highlight
+  text and press Refresh.
+- **401 / authentication errors** — your key is missing or invalid. Re-enter
+  it in Settings (leave the field blank to keep the saved key).
+- **Empty or truncated answers** — raise *Max page-text characters* or the
+  conversation window in Settings, or ask a narrower question.
+- **Costs higher than expected** — check the Peak badge; during peak
+  windows every rate doubles. Waiting for off-peak or using
+  `deepseek-flash` with Thinking off is the cheapest combination.
+
+## License
+
+MIT — use, modify, and ship it freely. Contributions welcome.

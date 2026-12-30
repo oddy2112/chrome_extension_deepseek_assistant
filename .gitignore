@@ -1,0 +1,15 @@
+# Secrets and local state must never be committed.
+# (The API key lives only in chrome.storage.local inside the browser;
+#  it is never written to any file in this repo.)
+.env
+*.key
+*.pem
+*.crx
+*.zip
+*.log
+
+# Tooling / OS noise
+node_modules/
+preview_test/
+.DS_Store
+Thumbs.db
