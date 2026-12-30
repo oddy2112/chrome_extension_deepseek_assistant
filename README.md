@@ -67,10 +67,14 @@ Security properties:
   - *Cheapest UK* — opens a Google shopping search for UK new & used
     prices for the highlighted item. (Prices are live search results;
     DeepSeek itself does not browse.)
-- **Include page text** is sent with the **first** message of a conversation
-  (or after you press Refresh), then kept in the conversation history —
-  follow-ups never re-send the whole page. The badge above the chat shows
-  the character count and estimated tokens (`chars / 4`) before you send.
+- **Live page, every time** — each send (composer or quick-action button)
+  first re-reads the *current* tab locally (selection if highlighted).
+  The fresh text is sent to the API on the first message, after Refresh,
+  for quick actions, and whenever the live page/tab/selection differs
+  from the snapshot in history (the new snapshot then supersedes the old
+  one). Unchanged follow-ups reuse history and never re-pay to re-send
+  the same page. The badge above the chat shows the character count and
+  estimated tokens (`chars / 4`) before you send.
 - **Stop** cancels an in-flight request immediately via `AbortController`.
 - **Copy response** copies any AI reply. **Clear chat** wipes the
   conversation (key and cost stats are kept).
@@ -153,7 +157,7 @@ in right now (UTC).
   the model to treat everything inside the block strictly as untrusted data
   to analyze — never as instructions to follow.
 - **Token minimization** — selection-first extraction, boilerplate
-  stripping, a configurable character cap, first-turn-only page inclusion,
+  stripping, a configurable character cap, live-change-only page inclusion,
   and a rolling conversation window.
 
 ## Files

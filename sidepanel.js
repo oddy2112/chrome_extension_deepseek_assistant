@@ -144,6 +144,20 @@ function formatInt(n) {
 }
 function estimateTokens(chars) { return Math.ceil((chars || 0) / 4); }
 
+function hashText(s) {
+  var h = 5381, str = String(s || "");
+  for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/* Identity of a page snapshot: tab + URL + mode + content hash. Used to
+   detect whether the live page changed since the snapshot in history. */
+function snapshotKey(ctx) {
+  if (!ctx) return "";
+  return [ctx.tabId || "", ctx.url || "", ctx.mode || "",
+    ctx.text ? ctx.text.length : 0, hashText(ctx.text)].join("|");
+}
+
 /* ------------------------------------------------------------------ *
  * Safe Markdown → DOM rendering.
  * Builds real elements and assigns text via textContent only. Links in
@@ -468,7 +482,7 @@ async function runOnActiveTab(func) {
     return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: func });
   }
   try {
-    return await run();
+    return { results: await run(), tab: tab };
   } catch (err) {
     if (!isHostAccessError(err)) throw err;
     /* No usable grant for this tab/origin yet — ask Chrome to prompt for
@@ -479,7 +493,7 @@ async function runOnActiveTab(func) {
       throw new Error("Access to " + originLabel + " was not granted, so the page cannot be read. You can approve the site-access prompt on the next Refresh, or click the DeepSeek toolbar icon while on that tab (temporary one-tab access), then press Refresh page again.");
     }
     try {
-      return await run();
+      return { results: await run(), tab: tab };
     } catch (retryErr) {
       if (isHostAccessError(retryErr)) {
         throw new Error("Access to " + originLabel + " is still not effective for this tab. Reload this extension at chrome://extensions, reopen the page tab, and press Refresh page again.");
@@ -493,7 +507,8 @@ async function loadPageContext() {
   if (!hasExtensionStorage || !chrome.scripting || !chrome.tabs) {
     throw new Error("Page reading is only available inside the Chrome extension panel.");
   }
-  var results = await runOnActiveTab(extractPageText);
+  var run = await runOnActiveTab(extractPageText);
+  var results = run.results;
   var res = results && results[0] && results[0].result;
   if (!res || !res.text) {
     throw new Error("No readable text found on this page. Restricted pages (such as chrome://) cannot be read; try a normal web page, or highlight some text and refresh.");
@@ -501,6 +516,7 @@ async function loadPageContext() {
   var full = res.text;
   var capped = full.slice(0, settings.charCap);
   pageContext = {
+    tabId: run.tab.id,
     mode: res.mode, title: res.title || "", url: res.url || "",
     text: capped, fullChars: full.length, truncated: full.length > settings.charCap
   };
@@ -516,7 +532,7 @@ async function loadPageContext() {
    Verify additionally sends the excerpt to DeepSeek for claim-by-claim
    assessment. */
 async function getSelectionText() {
-  var results = await runOnActiveTab(extractSelectionText);
+  var results = (await runOnActiveTab(extractSelectionText)).results;
   var s = results && results[0] && results[0].result;
   return typeof s === "string" ? s.trim() : "";
 }
@@ -557,7 +573,9 @@ async function draftReplyFlow() {
     prompt = "Draft a reply to the main message, post, email or question on this page. " +
       "Give two versions: (1) polite/professional, (2) brief/friendly. Keep each under 120 words.";
   }
-  sendQuestion(prompt);
+  /* With a live selection already embedded above, don't re-read/re-send
+     the page; without one, force a fresh live-page read for this draft. */
+  sendQuestion(prompt, sel ? { skipPage: true } : { action: true });
 }
 
 async function searchSelectionFlow() {
@@ -660,7 +678,8 @@ async function verifySelectionFlow() {
       "\"Overall reliability: High / Mixed / Low — one-sentence reason\".\n\n<page_context>\n" +
       sanitizeForContext(sel.slice(0, 3000)) + "\n</page_context>";
   }
-  sendQuestion(prompt);
+  /* The prompt already embeds the claim and fetched sources. */
+  sendQuestion(prompt, { skipPage: true });
 }
 
 async function cheapestSelectionFlow() {
@@ -875,7 +894,7 @@ function setGenerating(on) {
   document.querySelectorAll(".chip").forEach(function (c) { c.disabled = on; });
 }
 
-async function sendQuestion(question) {
+async function sendQuestion(question, opts) {
   var q = (question || "").trim();
   if (!q || generating) return;
 
@@ -885,36 +904,61 @@ async function sendQuestion(question) {
     return;
   }
 
-  /* First turn (or after an explicit Refresh): include the page snapshot.
-     Follow-ups rely on history and never re-send the page. */
+  /* Live-page rule: every send (composer or quick-action button) first
+     re-reads the CURRENT page locally. The fresh text is sent to the API
+     only when needed — first turn, after a manual Refresh, for quick-
+     action buttons, when the live page/tab/selection differs from the
+     snapshot already in history, or when history has no snapshot yet.
+     Unchanged follow-ups reuse history and never re-pay for the page. */
+  var options = opts || {};
   var isFirstTurn = messages.length === 0;
-  var wantPage = $("includePageChk").checked && (isFirstTurn || forceIncludeNext);
-  if (wantPage && !pageContext) {
+  var historyHasPage = messages.some(function (m) { return !!m.pageIncluded; });
+  var wasForced = forceIncludeNext;
+  var includedNow = false;
+  var liveCtx = null, liveError = null, liveFallbackNote = false, pageChanged = false;
+  if (!options.skipPage && $("includePageChk").checked) {
+    var prevCtx = pageContext;
+    setStatus("Reading the current live page…");
     try {
-      setStatus("Reading the active page…");
-      await loadPageContext();
+      liveCtx = await loadPageContext();
     } catch (e) {
-      setStatus(e.message, true);
-      return;
+      liveError = e;
     }
-  } else if (wantPage && pageContext && pageContext.text.length > settings.charCap) {
-    pageContext.text = pageContext.text.slice(0, settings.charCap);
-    pageContext.truncated = true;
-    updateContextUI();
+    if (liveCtx) {
+      pageChanged = !prevCtx || snapshotKey(prevCtx) !== snapshotKey(liveCtx);
+      if (options.action || isFirstTurn || wasForced || pageChanged || !historyHasPage) {
+        includedNow = !!(liveCtx && liveCtx.text);
+      }
+    } else if (options.action || isFirstTurn || !historyHasPage) {
+      /* A quick action (or a first question) with no readable live page
+         must not silently answer about a stale page. */
+      setStatus(liveError.message, true);
+      return;
+    } else {
+      liveFallbackNote = true; /* conversational follow-up: history suffices */
+    }
   }
 
-  var includedNow = !!(wantPage && pageContext && pageContext.text);
-  var userContent = includedNow ? buildUserContent(q, true) : q;
+  var effectiveQ = q;
+  if (includedNow && historyHasPage && pageChanged) {
+    effectiveQ = "Note: the <page_context> below is the CURRENT LIVE PAGE and supersedes " +
+      "any earlier page context in this conversation.\n\n" + q;
+  }
+  var userContent = includedNow ? buildUserContent(effectiveQ, true) : q;
   var apiMessages = buildApiMessages(userContent);
 
   var userEl = renderUserMessage(q);
   var typingEl = renderTyping();
-  var pendingUser = { role: "user", display: q, content: userContent };
+  var pendingUser = { role: "user", display: q, content: userContent, pageIncluded: includedNow };
   messages.push(pendingUser);
 
   activeAbort = new AbortController();
   setGenerating(true);
-  setStatus(includedNow ? "Sending page context + question…" : "Sending…");
+  setStatus(includedNow
+    ? "Sending live page context + question…"
+    : liveFallbackNote
+      ? "Live page unavailable — continuing with conversation context…"
+      : "Sending…");
 
   var abortTimer = setTimeout(function () {
     if (activeAbort) activeAbort.abort();
@@ -985,7 +1029,7 @@ async function sendQuestion(question) {
 
     typingEl.remove();
     renderAssistantMessage(assistantMsg);
-    if (includedNow) forceIncludeNext = false;
+    if (includedNow || liveCtx) forceIncludeNext = false;
     updateContextUI();
     updateCostUI();
     await persistConversation();
@@ -1035,7 +1079,7 @@ function updateContextUI() {
     status.textContent = "No page linked yet";
     status.title = "";
     badge.textContent = "~0 tok";
-    note.textContent = "Page text is sent on the first message only, then kept in history — follow-ups do not re-send it.";
+    note.textContent = "Every send re-checks the live page; text is re-sent only if the page, tab or selection changed.";
     return;
   }
   var chars = pageContext.text.length;
@@ -1046,7 +1090,7 @@ function updateContextUI() {
     (pageContext.truncated ? " (capped)" : "");
 
   if (messages.length > 0 && !forceIncludeNext) {
-    note.textContent = "Snapshot is in the conversation history; follow-ups reuse it without re-sending the page. Press Refresh page to send a new snapshot.";
+    note.textContent = "Each send re-checks the live page; the snapshot in history is re-sent only if the page, tab or selection changed. Quick-action buttons always act on the current live page. Press Refresh page to force a new snapshot.";
   } else if (pageContext.mode === "selection") {
     note.textContent = "Selection Mode: only your highlighted text will be sent. Highlight something else and Refresh to change it.";
   } else {
@@ -1248,7 +1292,7 @@ function bindEvents() {
 
   document.querySelectorAll(".chip[data-prompt]").forEach(function (chip) {
     chip.addEventListener("click", function () {
-      sendQuestion(chip.getAttribute("data-prompt") || "");
+      sendQuestion(chip.getAttribute("data-prompt") || "", { action: true });
     });
   });
   $("draftReplyBtn").addEventListener("click", draftReplyFlow);
