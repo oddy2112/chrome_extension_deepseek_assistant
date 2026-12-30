@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DeepSeek Page Assistant",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Security-hardened Side Panel assistant that summarizes the current page via the DeepSeek API — only when you trigger it.",
   "minimum_chrome_version": "116",
   "permissions": [
