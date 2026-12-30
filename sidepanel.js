@@ -568,20 +568,98 @@ async function searchSelectionFlow() {
   setStatus("Opened a web search for your highlighted text in a new tab.");
 }
 
+/* Parse DuckDuckGo Lite search-result HTML into {title, url, snippet}
+   rows. Pure DOMParser work on returned HTML text — no markup from the
+   results page is ever inserted into our DOM. */
+function parseSearchResults(html, limit) {
+  var out = [];
+  try {
+    var doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+    var links = doc.querySelectorAll(".result-link, .result__a");
+    var snippets = doc.querySelectorAll(".result-snippet, .result__snippet");
+    for (var i = 0; i < links.length && out.length < (limit || 5); i++) {
+      var title = (links[i].textContent || "").trim();
+      var href = links[i].getAttribute("href") || "";
+      var url = href;
+      try {
+        var u = new URL(href, "https://duckduckgo.com");
+        url = u.searchParams.get("uddg") || u.href;
+      } catch (e) { /* keep raw href */ }
+      var snippet = "";
+      var snipEl = snippets[i];
+      if (!snipEl) {
+        var wrap = links[i].closest("tr, div, article, li");
+        if (wrap) {
+          var cand = wrap.querySelector(".result-snippet, .result__snippet");
+          if (cand) snippet = (cand.textContent || "").trim();
+        }
+      } else {
+        snippet = (snipEl.textContent || "").trim();
+      }
+      if (title) out.push({ title: title, url: url, snippet: snippet });
+    }
+  } catch (e) { /* unparseable/blocked page: caller falls back */ }
+  return out;
+}
+
+/* Fetch live search snippets for a query, after a per-site permission
+   grant for lite.duckduckgo.com (prompted by Chrome on first use).
+   Returns [] on denial, HTTP error, bot-block, or unparseable results. */
+async function fetchSearchSnippets(query) {
+  var granted = await requestOriginAccess("https://lite.duckduckgo.com/*");
+  if (!granted) return [];
+  var resp = await fetch("https://lite.duckduckgo.com/lite/?q=" + encodeURIComponent(query), { method: "GET" });
+  if (!resp || !resp.ok) return [];
+  return parseSearchResults(await resp.text(), 5);
+}
+
+function sourceDomain(url) {
+  try { return new URL(url).hostname; } catch (e) { return url || ""; }
+}
+
 async function verifySelectionFlow() {
   if (generating) return;
   var sel = await requireSelection("Verify text");
   if (!sel) return;
-  var query = "\"" + sel.slice(0, 150).replace(/"/g, "") + "\" fact check";
-  await openSearchTab("https://www.google.com/search?q=" + encodeURIComponent(query));
-  setStatus("Opened fact-check search results; asking DeepSeek to assess the claims as well…");
-  var prompt = "Verify the highlighted text below. You cannot browse the live web — a search " +
-    "tab with sources has been opened alongside for live checking. Break the text into " +
-    "individual factual claims. For each claim give: verdict (supported / contradicted / " +
-    "unverifiable from the text alone), why, and what evidence would confirm or refute it. " +
-    "Flag exaggeration, missing context, or misleading framing. End with an overall " +
-    "reliability rating (High / Mixed / Low) in one line.\n\n<page_context>\n" +
-    sanitizeForContext(sel.slice(0, 3000)) + "\n</page_context>";
+  var snippets = [];
+  setStatus("Searching the web for sources on your highlighted text…");
+  try {
+    snippets = await fetchSearchSnippets(sel.slice(0, 140));
+  } catch (e) {
+    snippets = [];
+  }
+  var prompt;
+  if (snippets.length) {
+    var sourcesText = snippets.map(function (s, i) {
+      return "[" + (i + 1) + "] " + s.title + " (" + sourceDomain(s.url) + ")\nURL: " + s.url + "\n" + s.snippet;
+    }).join("\n\n");
+    setStatus("Fetched " + snippets.length + " live source(s) — asking DeepSeek to verify against them…");
+    prompt = "Verify the CLAIM below against the SEARCH SOURCES below, which were fetched live " +
+      "from DuckDuckGo search results. Judge each factual claim in the claim ONLY against " +
+      "these sources. A claim is NOT supported merely because the claim itself asserts it, " +
+      "or because a headline repeats it without detail. For each claim give: verdict " +
+      "(Supported by sources / Contradicted by sources / No reliable source in results), " +
+      "with citations like [1] to the specific sources, and note anything the sources leave " +
+      "unclear. Flag exaggeration or misleading framing. End with one line: " +
+      "\"Overall reliability: High / Mixed / Low — one-sentence reason\".\n\n<page_context>\n" +
+      sanitizeForContext("CLAIM TO VERIFY:\n" + sel.slice(0, 1200) + "\n\nSEARCH SOURCES:\n" + sourcesText) +
+      "\n</page_context>";
+  } else {
+    /* Live snippet fetch unavailable (declined, blocked, or no results):
+       open a fact-check search tab for manual checking and fall back to
+       assessing the claim's internal consistency only. */
+    var query = "\"" + sel.slice(0, 150).replace(/"/g, "") + "\" fact check";
+    await openSearchTab("https://www.google.com/search?q=" + encodeURIComponent(query));
+    setStatus("Live source fetch unavailable — opened fact-check search tab; asking DeepSeek to assess the claims…");
+    prompt = "Verify the highlighted text below. You cannot browse the live web and no external " +
+      "sources were retrieved, so assess only the claim's internal consistency and plausibility. " +
+      "A claim is NOT supported merely because the text asserts it. Break the text into individual " +
+      "factual claims. For each: verdict (plausible but unverified / internally inconsistent / " +
+      "unverifiable from the text alone), why, and what evidence would confirm or refute it. " +
+      "Flag exaggeration, missing context, or misleading framing. End with one line: " +
+      "\"Overall reliability: High / Mixed / Low — one-sentence reason\".\n\n<page_context>\n" +
+      sanitizeForContext(sel.slice(0, 3000)) + "\n</page_context>";
+  }
   sendQuestion(prompt);
 }
 

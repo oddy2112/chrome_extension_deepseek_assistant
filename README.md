@@ -51,10 +51,16 @@ Security properties:
     main message/post on the page if nothing is highlighted (two tones).
   - *Search text* — opens a DuckDuckGo search tab for the highlighted
     text. The selection is sent only to that search engine, only on click.
-  - *Verify text* — opens a Google “fact check” search tab for the
-    highlighted text **and** asks DeepSeek for a claim-by-claim assessment
-    (the model states plainly that it cannot browse live; the search tab
-    is the live source). The excerpt is also sent to DeepSeek on click.
+  - *Verify text* — first fetches live DuckDuckGo search snippets for the
+    highlighted text (Chrome prompts once for permission to access
+    `lite.duckduckgo.com`; snippets + the claim are sent to DeepSeek,
+    which judges each claim **only against those sources** and cites them
+    as `[1]`, `[2]`, …). A claim is never counted “supported” merely
+    because the text asserts it. If the snippet fetch is declined,
+    blocked, or returns nothing, it falls back to opening a Google
+    “fact check” tab for manual checking plus a clearly-labeled
+    internal-consistency assessment. Nothing is sent to DuckDuckGo or
+    DeepSeek until you click.
   - *Debate page* — interactive Devil's Advocate: argues the strongest
     opposing position to the page, then challenges you; reply in the chat
     to continue the debate.
