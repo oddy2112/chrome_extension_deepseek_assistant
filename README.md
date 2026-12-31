@@ -91,7 +91,13 @@ Security properties:
 - **🎤 Talk** (next to the input box) dictates your question using
   Chrome's built-in speech recognition — tap it, speak, tap again to
   stop; the text lands in the input box for editing before you send.
-  Recording happens only while it is active.
+  Recording happens only while it is active. Chrome often cannot show
+  the microphone prompt from inside the side panel (dictation then
+  fails with "not-allowed" and no prompt); when that happens Talk
+  opens a one-off dictation tab (`voice.html`) where the prompt works —
+  allow the mic there, speak, and the text is sent back to the panel
+  input automatically. The mic permission is per-extension and
+  persistent, so afterwards Talk works directly in the panel.
 - **Read replies aloud** tick box (toolbar) speaks each new AI reply
   with your system voice (Markdown formatting stripped). Unticking,
   pressing Stop, sending a new question, or clearing the chat silences
@@ -190,6 +196,7 @@ in right now (UTC).
 | `manifest.json` | MV3 manifest: permissions, CSP, Side Panel, service worker |
 | `background.js` | Minimal service worker that opens the panel on icon click |
 | `sidepanel.html` / `.css` / `.js` | The entire panel UI and logic |
+| `voice.html` / `voice.js` | Dictation tab page, opened only when Chrome can't show the mic prompt inside the side panel; hands the transcript back to the panel input |
 | `README.md` | This file |
 
 ## Troubleshooting

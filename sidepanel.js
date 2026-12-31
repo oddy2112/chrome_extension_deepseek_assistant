@@ -1312,7 +1312,34 @@ function setMicState(on) {
   btn.title = on ? "Stop dictation" : "Dictate your question (Chrome speech recognition)";
 }
 
-function toggleDictation() {
+var voiceTabOpened = false;
+
+/* Chrome cannot reliably surface the microphone prompt from inside a
+   side panel: SpeechRecognition then errors "not-allowed" with no
+   prompt at all. Fallback: open voice.html as a normal tab, where the
+   prompt works, dictate there, and hand the text back through session
+   storage (see the storage listener in bindEvents). */
+function openVoiceTab() {
+  if (voiceTabOpened) return;
+  voiceTabOpened = true;
+  setStatus("Chrome can't show the microphone prompt inside the side panel, so I opened a dictation tab. Allow the microphone there, speak, and the text is sent back here.", true);
+  try {
+    if (chrome.tabs && chrome.tabs.create && chrome.runtime && chrome.runtime.getURL) {
+      chrome.tabs.create({ url: chrome.runtime.getURL("voice.html"), active: true });
+    }
+  } catch (e) { /* status above already explains */ }
+}
+
+function appendDictationText(text) {
+  var input = $("questionInput");
+  if (!input || !text) return;
+  input.value += (input.value && !/\s$/.test(input.value) ? " " : "") + text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  setStatus("Dictation added to the input — review it and press Send.");
+  input.focus();
+}
+
+async function toggleDictation() {
   if (recognizing && recognition) {
     try { recognition.stop(); } catch (e) { /* already stopped */ }
     return;
@@ -1322,6 +1349,25 @@ function toggleDictation() {
     setStatus("Speech recognition is not available here — type your question instead.", true);
     return;
   }
+  voiceTabOpened = false;
+  /* Ask for the mic explicitly first (still within the click gesture).
+     SpeechRecognition and getUserMedia share the same persistent
+     per-extension permission, so once granted, recognition in the
+     panel works directly. If the panel cannot show the prompt, this
+     rejects and we fall back to the dictation tab. */
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(function (track) { track.stop(); });
+    }
+  } catch (e) {
+    openVoiceTab();
+    return;
+  }
+  startPanelRecognition(SR);
+}
+
+function startPanelRecognition(SR) {
   var input = $("questionInput");
   dictationBase = input.value + (input.value && !/\s$/.test(input.value) ? " " : "");
   try {
@@ -1341,7 +1387,7 @@ function toggleDictation() {
       recognizing = false;
       setMicState(false);
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setStatus("Microphone access was denied for dictation. Allow microphone permission, or type your question.", true);
+        openVoiceTab();
       } else if (event.error === "no-speech") {
         setStatus("No speech detected — tap Talk and try again.");
       } else if (event.error !== "aborted") {
@@ -1657,6 +1703,16 @@ function bindEvents() {
   });
 
   $("micBtn").addEventListener("click", function () { toggleDictation(); });
+  /* Dictation handed back from the voice tab (voice.html) via session
+     storage: append it to the input and clear the mailbox key. */
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged && chrome.storage.session) {
+    chrome.storage.onChanged.addListener(function (changes, areaName) {
+      if (areaName !== "session" || !changes.ds_dictation) return;
+      var handedBack = changes.ds_dictation.newValue;
+      try { chrome.storage.session.remove("ds_dictation"); } catch (e) { /* ignore */ }
+      if (handedBack) appendDictationText(handedBack);
+    });
+  }
   $("readAloudChk").addEventListener("change", async function () {
     settings.readAloud = this.checked;
     if (!this.checked) cancelSpeech();
