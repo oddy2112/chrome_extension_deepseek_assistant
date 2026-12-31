@@ -904,19 +904,20 @@ function buildUserContent(question, includePage) {
   return head + "\n\nUser question:\n" + question;
 }
 
-/* Rolling window: always pin the first exchange (it carries the page
-   snapshot, so follow-ups never need to re-send the page), then keep
-   the most recent messages up to the configured window size. */
-function buildApiMessages(newUserContent) {
+/* Rolling window: keep the most recent messages. If the newest page
+   snapshot has dropped out of that window and this message does not carry
+   a fresh one, keep that snapshot's exchange in place of the oldest one. */
+function buildApiMessages(newUserContent, includesPage) {
   var out = [{ role: "system", content: SYSTEM_PROMPT }];
   var history = messages.slice(); /* excludes the pending user message */
-  var keep = [];
-  if (history.length > 0) {
-    keep.push(history[0]);
-    if (history.length > 1) keep.push(history[1]);
-    var rest = history.slice(2);
-    var room = Math.max(0, settings.maxTurns - keep.length);
-    keep = keep.concat(rest.slice(-room));
+  var size = Math.max(2, settings.maxTurns - (settings.maxTurns % 2));
+  var keep = history.slice(-size);
+  var pageAt = -1;
+  for (var i = 0; i < history.length; i++) {
+    if (history[i].pageIncluded) pageAt = i;
+  }
+  if (!includesPage && pageAt >= 0 && pageAt < history.length - size) {
+    keep = history.slice(pageAt, pageAt + 2).concat(keep.slice(size > 2 ? 2 : 0));
   }
   keep.forEach(function (m) { out.push({ role: m.role, content: m.content }); });
   out.push({ role: "user", content: newUserContent });
@@ -1140,7 +1141,7 @@ async function sendQuestion(question, opts) {
       "any earlier page context in this conversation.\n\n" + q;
   }
   var userContent = includedNow ? buildUserContent(effectiveQ, true) : q;
-  var apiMessages = buildApiMessages(userContent);
+  var apiMessages = buildApiMessages(userContent, includedNow);
 
   var userEl = renderUserMessage(q);
   var typingEl = renderTyping();

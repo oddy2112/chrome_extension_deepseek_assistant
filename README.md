@@ -109,7 +109,7 @@ Security properties:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Max page-text characters | 12,000 | Hard cap on extracted text per snapshot |
-| Conversation window | 6 messages | Rolling window sent with each request (the first exchange, which carries the page snapshot, is always pinned) |
+| Conversation window | 6 messages | Rolling window sent with each request (the newest page snapshot is always kept) |
 | Soft spending cap | $1.00 | Warning banner once lifetime spend reaches it. Warning only — requests are never blocked |
 
 ## Cost tracker (exact 2026 rates)
