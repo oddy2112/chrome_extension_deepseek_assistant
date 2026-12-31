@@ -286,6 +286,10 @@ function extractPageText() {
       if (BLOCK[tag]) parts.push("\n");
       var kids = node.childNodes;
       for (var i = 0; i < kids.length; i++) walk(kids[i]);
+      if (node.shadowRoot) { /* open shadow roots (some app-style pages) */
+        var sk = node.shadowRoot.childNodes;
+        for (var j = 0; j < sk.length; j++) walk(sk[j]);
+      }
       if (BLOCK[tag]) parts.push("\n");
     }
     walk(root);
@@ -332,6 +336,17 @@ function extractPageText() {
     if (t.length >= 200) { best = t; break; }
     if (t.length > best.length) best = t;
   }
+  /* Fallbacks for pages where the tree walk finds nothing (virtualised
+     lists, app shells): rendered innerText, then meta description. */
+  if (!best && document.body && document.body.innerText) {
+    best = clean(document.body.innerText);
+  }
+  if (!best) {
+    var meta = document.querySelector(
+      'meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]'
+    );
+    if (meta && meta.content) best = clean(meta.content);
+  }
   return { mode: "page", title: document.title || "", url: sourceUrl, text: best || "" };
 }
 
@@ -346,6 +361,82 @@ function extractSelectionText() {
   } catch (e) {
     return "";
   }
+}
+
+/* Page-outline interaction (self-contained injected functions, run only
+   on explicit Outline/Ask clicks): list visible headings, jump to one
+   with a temporary highlight, or load one section as panel context. */
+function extractOutline() {
+  function visibleHeadings() {
+    var els = Array.prototype.slice.call(document.querySelectorAll("h1, h2, h3, h4"));
+    return els.filter(function (el) {
+      if (!(el.textContent || "").replace(/\s+/g, " ").trim()) return false;
+      var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      return !st || (st.display !== "none" && st.visibility !== "hidden");
+    });
+  }
+  return visibleHeadings().slice(0, 40).map(function (el) {
+    return {
+      level: Number(el.tagName.slice(1)) || 1,
+      text: (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160)
+    };
+  });
+}
+
+function scrollToHeading(index) {
+  var els = Array.prototype.slice.call(document.querySelectorAll("h1, h2, h3, h4"));
+  var visible = els.filter(function (el) {
+    if (!(el.textContent || "").replace(/\s+/g, " ").trim()) return false;
+    var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    return !st || (st.display !== "none" && st.visibility !== "hidden");
+  });
+  var el = visible[index];
+  if (!el) return false;
+  try { el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  catch (e) { el.scrollIntoView(); }
+  if (window.__dsPrevHighlight) {
+    try { window.__dsPrevHighlight.style.removeProperty("outline"); } catch (e2) { /* ignore */ }
+  }
+  el.style.setProperty("outline", "3px solid #1f6feb", "important");
+  window.__dsPrevHighlight = el;
+  setTimeout(function () {
+    try { el.style.removeProperty("outline"); } catch (e3) { /* ignore */ }
+    if (window.__dsPrevHighlight === el) window.__dsPrevHighlight = null;
+  }, 3000);
+  return true;
+}
+
+function extractHeadingSection(index) {
+  var els = Array.prototype.slice.call(document.querySelectorAll("h1, h2, h3, h4"));
+  var visible = els.filter(function (el) {
+    if (!(el.textContent || "").replace(/\s+/g, " ").trim()) return false;
+    var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    return !st || (st.display !== "none" && st.visibility !== "hidden");
+  });
+  var el = visible[index];
+  if (!el) return null;
+  var level = Number(el.tagName.slice(1)) || 1;
+  var parts = [el.textContent || ""];
+  var sib = el.nextElementSibling;
+  while (sib) {
+    if (/^H[1-6]$/.test(sib.tagName) && (Number(sib.tagName.slice(1)) || 6) <= level) break;
+    parts.push(sib.innerText || sib.textContent || "");
+    sib = sib.nextElementSibling;
+  }
+  var text = parts.join("\n").replace(/[ \t\f\v\u00a0]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n").trim();
+  if (text.length < 200) {
+    var container = el.closest ? el.closest("section, article") : null;
+    if (container) {
+      text = String(container.innerText || container.textContent || "")
+        .replace(/\s+/g, " ").trim();
+    }
+  }
+  return {
+    heading: (el.textContent || "").replace(/\s+/g, " ").trim(),
+    level: level,
+    text: text
+  };
 }
 
 /* The "tabs" permission (used only to learn the active tab's URL) plus a
@@ -458,7 +549,7 @@ async function findActiveTabCandidates() {
 
 /* Run an extraction function on the best active-tab candidate, handling
    candidate detection and the per-site permission request + one retry. */
-async function runOnActiveTab(func) {
+async function runOnActiveTab(func, args) {
   var candidates = await findActiveTabCandidates();
   if (!candidates.length) {
     throw new Error("No active tab found. Click a web page first, then press Refresh page again.");
@@ -479,7 +570,7 @@ async function runOnActiveTab(func) {
     throw new Error("This page cannot be read: the active tab detected is " + detected + ". Restricted pages (chrome://, chrome-extension://, view-source:, about:) block extension access. Switch to a normal http/https page tab in the same window, then press Refresh page again.");
   }
   function run() {
-    return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: func });
+    return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: func, args: args || [] });
   }
   try {
     return { results: await run(), tab: tab };
@@ -510,8 +601,20 @@ async function loadPageContext() {
   var run = await runOnActiveTab(extractPageText);
   var results = run.results;
   var res = results && results[0] && results[0].result;
-  if (!res || !res.text) {
+  if (!res) {
     throw new Error("No readable text found on this page. Restricted pages (such as chrome://) cannot be read; try a normal web page, or highlight some text and refresh.");
+  }
+  if (!res.text && res.title) {
+    /* Dynamic/canvas/frame pages can yield no extractable body text.
+       Fall back to the title so actions like Debate still have grounding
+       instead of hard-failing; the model is told what is missing. */
+    res.text = "Page title: " + res.title + "\n\n" +
+      "Note: body-text extraction returned no visible text on this page " +
+      "(content may be dynamic, canvas-based, or inside a frame). Base your " +
+      "answer only on the title and clearly say what you cannot see.";
+  }
+  if (!res.text) {
+    throw new Error("No readable text found on this page (detected: " + describeTabUrl(res.url || "") + "). The page may load content dynamically or in a frame/canvas. Try highlighting some text on the page, then press Refresh page — a selection is read directly.");
   }
   var full = res.text;
   var capped = full.slice(0, settings.charCap);
@@ -523,6 +626,98 @@ async function loadPageContext() {
   forceIncludeNext = true;
   updateContextUI();
   return pageContext;
+}
+
+/* Outline interaction: list the page's headings in the panel. Clicking
+   a heading scrolls the page to it (with a temporary highlight); its
+   Ask button loads just that section as the context snapshot, which is
+   far cheaper than the whole page on long articles. */
+async function loadOutlineFlow() {
+  if (!hasExtensionStorage || generating) return;
+  setStatus("Reading page outline…");
+  try {
+    var run = await runOnActiveTab(extractOutline);
+    var items = (run.results && run.results[0] && run.results[0].result) || [];
+    if (!items.length) {
+      setStatus("No headings found on this page. The page may not use h1–h4 headings.");
+      return;
+    }
+    renderOutline(items);
+    var panel = $("outlinePanel");
+    if (panel) panel.hidden = false;
+    setStatus(items.length + " headings found — click one to jump to it in the page, or Ask to load that section as context.");
+  } catch (err) {
+    setStatus(err && err.message ? err.message : "Could not read the page outline.");
+  }
+}
+
+function renderOutline(items) {
+  var list = $("outlineList");
+  if (!list) return;
+  while (list.firstChild) list.removeChild(list.firstChild);
+  items.forEach(function (heading, index) {
+    var row = document.createElement("div");
+    row.className = "outline-row";
+    var jump = document.createElement("button");
+    jump.type = "button";
+    jump.className = "outline-jump";
+    jump.textContent = heading.text;
+    jump.style.marginLeft = String(((heading.level || 1) - 1) * 12) + "px";
+    jump.title = "Scroll the page to this heading";
+    jump.addEventListener("click", function () { scrollHeadingFlow(index); });
+    var ask = document.createElement("button");
+    ask.type = "button";
+    ask.className = "outline-ask";
+    ask.textContent = "Ask";
+    ask.title = "Load this section as context for your next question";
+    ask.addEventListener("click", function () { loadSectionFlow(index); });
+    row.appendChild(jump);
+    row.appendChild(ask);
+    list.appendChild(row);
+  });
+}
+
+async function scrollHeadingFlow(index) {
+  if (!hasExtensionStorage) return;
+  try {
+    await runOnActiveTab(scrollToHeading, [index]);
+  } catch (err) {
+    setStatus(err && err.message ? err.message : "Could not scroll to that heading.");
+  }
+}
+
+async function loadSectionFlow(index) {
+  if (!hasExtensionStorage || generating) return;
+  setStatus("Loading that section…");
+  try {
+    var run = await runOnActiveTab(extractHeadingSection, [index]);
+    var res = run.results && run.results[0] && run.results[0].result;
+    if (!res || !res.text) {
+      setStatus("That section appears to have no readable text.");
+      return;
+    }
+    var capped = res.text.slice(0, settings.charCap);
+    var cleanUrl = run.tab.url || "";
+    try {
+      var u = new URL(run.tab.url);
+      cleanUrl = u.origin + u.pathname;
+    } catch (e) { /* keep raw tab url */ }
+    pageContext = {
+      tabId: run.tab.id,
+      mode: "section",
+      title: res.heading || "",
+      url: cleanUrl,
+      text: capped,
+      fullChars: res.text.length,
+      truncated: res.text.length > settings.charCap
+    };
+    forceIncludeNext = true;
+    updateContextUI();
+    scrollHeadingFlow(index);
+    setStatus("Section loaded as context: “" + (res.heading || "") + "”. Ask a question or tap a quick action about it.");
+  } catch (err) {
+    setStatus(err && err.message ? err.message : "Could not load that section.");
+  }
 }
 
 /* Highlighted-text helpers for the Search / Verify / Cheapest / Draft
@@ -1070,7 +1265,9 @@ async function persistConversation() {
  * Context + cost UI
  * ------------------------------------------------------------------ */
 function modeLabel(mode) {
-  return mode === "selection" ? "Selection" : "Page";
+  if (mode === "selection") return "Selection";
+  if (mode === "section") return "Section";
+  return "Page";
 }
 
 function updateContextUI() {
@@ -1091,6 +1288,8 @@ function updateContextUI() {
 
   if (messages.length > 0 && !forceIncludeNext) {
     note.textContent = "Each send re-checks the live page; the snapshot in history is re-sent only if the page, tab or selection changed. Quick-action buttons always act on the current live page. Press Refresh page to force a new snapshot.";
+  } else if (pageContext.mode === "section") {
+    note.textContent = "Section Mode: only the chosen section is loaded as context. Pick another outline item, Refresh page, or clear the page to change it.";
   } else if (pageContext.mode === "selection") {
     note.textContent = "Selection Mode: only your highlighted text will be sent. Highlight something else and Refresh to change it.";
   } else {
@@ -1312,6 +1511,22 @@ function bindEvents() {
     } catch (e) {
       setStatus(e.message, true);
     }
+  });
+
+  $("clearPageBtn").addEventListener("click", function () {
+    if (generating) return;
+    pageContext = null;
+    forceIncludeNext = false;
+    var outline = $("outlinePanel");
+    if (outline) outline.hidden = true;
+    updateContextUI();
+    setStatus("Loaded page snapshot cleared. The next send or button will read the current live page.");
+  });
+
+  $("outlineBtn").addEventListener("click", function () { loadOutlineFlow(); });
+  $("closeOutlineBtn").addEventListener("click", function () {
+    var outline = $("outlinePanel");
+    if (outline) outline.hidden = true;
   });
 
   $("modelSelect").addEventListener("change", async function () {

@@ -30,8 +30,18 @@
       </label>
       <span id="tokenBadge" class="token-badge" title="Estimated tokens: characters / 4">~0 tok</span>
       <button id="refreshPageBtn" class="small-btn" type="button" title="Re-read the active tab now">Refresh page</button>
+      <button id="clearPageBtn" class="small-btn" type="button" title="Forget the loaded page snapshot (conversation history is kept). The next send or button re-reads the current live page.">Clear page</button>
+      <button id="outlineBtn" class="small-btn" type="button" title="List the page's headings: click one to jump to it in the page, or Ask to load just that section as context">Outline</button>
       <p id="contextNote" class="context-note">Every send re-checks the live page; text is re-sent only if the page, tab or selection changed.</p>
     </section>
+
+    <div id="outlinePanel" class="outline-panel" hidden>
+      <div class="outline-head">
+        <span>Page outline</span>
+        <button id="closeOutlineBtn" class="small-btn" type="button">Close</button>
+      </div>
+      <div id="outlineList"></div>
+    </div>
 
     <div id="capWarning" class="cap-warning" hidden>
       <span id="capWarningText">Soft spending cap reached.</span>

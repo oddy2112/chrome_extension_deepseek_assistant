@@ -113,6 +113,13 @@ body {
   border-radius: 999px; background: var(--accent-soft); color: var(--text);
 }
 .context-note { flex-basis: 100%; margin: 0; font-size: 11px; color: var(--text-dim); }
+.outline-panel { padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg); max-height: 240px; overflow-y: auto; }
+.outline-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.outline-row { display: flex; gap: 6px; align-items: center; margin-bottom: 2px; }
+.outline-jump { flex: 1; text-align: left; font: inherit; font-size: 12.5px; background: transparent; border: none; color: var(--text); cursor: pointer; padding: 3px 6px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outline-jump:hover { background: var(--accent-soft); }
+.outline-ask { font: inherit; font-size: 11.5px; border-radius: 6px; cursor: pointer; border: 1px solid var(--border); background: var(--bg); color: var(--text); padding: 2px 8px; flex: none; }
+.outline-ask:hover { background: var(--accent-soft); }
 .small-btn, .chip, .ghost-btn, .primary-btn, .danger-btn {
   font: inherit; font-size: 12.5px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--border); background: var(--bg); color: var(--text); padding: 5px 10px;

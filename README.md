@@ -75,6 +75,19 @@ Security properties:
   one). Unchanged follow-ups reuse history and never re-pay to re-send
   the same page. The badge above the chat shows the character count and
   estimated tokens (`chars / 4`) before you send.
+- **Clear page** (context bar) forgets the loaded page snapshot
+  without touching the conversation (that stays **Clear chat** in the
+  toolbar). The next send or button re-reads the current live page.
+- **Outline** (context bar) lists the page's h1–h4 headings in the
+  panel. Click a heading to scroll the page to it (it is highlighted
+  briefly); click **Ask** to load just that section as the context
+  snapshot — useful on long pages, and much cheaper than sending the
+  whole page. Page interaction happens only on these explicit clicks.
+- Pages whose text normally extracts to nothing (virtualized lists,
+  shadow-DOM app shells, canvas/frame content) now fall back to the
+  rendered `innerText`, then the meta description, and finally the page
+  title — so *Debate page* and friends still ground on something and
+  tell you what could not be read, instead of failing outright.
 - **Stop** cancels an in-flight request immediately via `AbortController`.
 - **Copy response** copies any AI reply. **Clear chat** wipes the
   conversation (key and cost stats are kept).
