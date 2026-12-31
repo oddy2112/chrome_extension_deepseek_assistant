@@ -24,6 +24,7 @@ var PEAK_MULTIPLIER = 2;
 var DEFAULT_SETTINGS = {
   model: DEFAULT_MODEL,
   thinking: false,
+  readAloud: false,
   charCap: 12000,
   maxTurns: 6,
   softCap: 1.0
@@ -1148,6 +1149,7 @@ async function sendQuestion(question, opts) {
   var pendingUser = { role: "user", display: q, content: userContent, pageIncluded: includedNow };
   messages.push(pendingUser);
 
+  cancelSpeech();
   activeAbort = new AbortController();
   setGenerating(true);
   setStatus(includedNow
@@ -1229,6 +1231,7 @@ async function sendQuestion(question, opts) {
     updateContextUI();
     updateCostUI();
     await persistConversation();
+    speakReply(answer);
     setStatus(peak
       ? "Done — peak window (2x rates apply until the window ends)."
       : "Done — off-peak rates.");
@@ -1253,6 +1256,112 @@ async function sendQuestion(question, opts) {
     activeAbort = null;
     setGenerating(false);
     $("questionInput").focus();
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Talk-to-input dictation + read-aloud replies (Web Speech API)
+ * Local system features only: dictation uses Chrome's built-in speech
+ * recognition and only while you record; read-aloud uses the system
+ * voice. Neither sends anything to DeepSeek or any other API here.
+ * ------------------------------------------------------------------ */
+var recognition = null;
+var recognizing = false;
+var dictationBase = "";
+
+function cancelSpeech() {
+  try {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+  } catch (e) { /* speech unavailable */ }
+}
+
+function speakReply(text) {
+  if (!settings.readAloud || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+  var clean = String(text || "")
+    .replace(/```[\s\S]*?```/g, " (code omitted) ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_`~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return;
+  try {
+    window.speechSynthesis.cancel();
+    var utterance = new window.SpeechSynthesisUtterance(clean.slice(0, 4000));
+    utterance.lang = "en-GB";
+    utterance.rate = 1;
+    var voices = window.speechSynthesis.getVoices() || [];
+    var voice = null;
+    for (var i = 0; i < voices.length; i++) {
+      if (voices[i] && /^en[-_]/i.test(voices[i].lang || "")) {
+        voice = voices[i];
+        if (/^en[-_]GB/i.test(voices[i].lang)) break;
+      }
+    }
+    if (voice) {
+      try { utterance.voice = voice; } catch (e2) { /* keep the default voice */ }
+    }
+    window.speechSynthesis.speak(utterance);
+  } catch (e) { /* speech unavailable */ }
+}
+
+function setMicState(on) {
+  var btn = $("micBtn");
+  if (!btn) return;
+  btn.classList.toggle("recording", on);
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  btn.title = on ? "Stop dictation" : "Dictate your question (Chrome speech recognition)";
+}
+
+function toggleDictation() {
+  if (recognizing && recognition) {
+    try { recognition.stop(); } catch (e) { /* already stopped */ }
+    return;
+  }
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    setStatus("Speech recognition is not available here — type your question instead.", true);
+    return;
+  }
+  var input = $("questionInput");
+  dictationBase = input.value + (input.value && !/\s$/.test(input.value) ? " " : "");
+  try {
+    recognition = new SR();
+    recognition.lang = "en-GB";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = function (event) {
+      var session = "";
+      for (var i = 0; i < event.results.length; i++) session += event.results[i][0].transcript;
+      input.value = dictationBase + session;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      setStatus("Listening… " + session);
+    };
+    recognition.onerror = function (event) {
+      recognizing = false;
+      setMicState(false);
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        setStatus("Microphone access was denied for dictation. Allow microphone permission, or type your question.", true);
+      } else if (event.error === "no-speech") {
+        setStatus("No speech detected — tap Talk and try again.");
+      } else if (event.error !== "aborted") {
+        setStatus("Dictation stopped (" + event.error + ").", true);
+      }
+    };
+    recognition.onend = function () {
+      recognizing = false;
+      setMicState(false);
+      recognition = null;
+    };
+    recognizing = true;
+    setMicState(true);
+    recognition.start();
+    setStatus("Listening… speak now, then tap Talk again to stop.");
+    input.focus();
+  } catch (e) {
+    recognizing = false;
+    setMicState(false);
+    setStatus("Could not start dictation: " + (e && e.message ? e.message : e), true);
   }
 }
 
@@ -1354,6 +1463,7 @@ function syncToolbarToSettings() {
   $("thinkingChk").checked = !!settings.thinking;
   $("settingsModelSelect").value = settings.model;
   $("settingsThinkingChk").checked = !!settings.thinking;
+  $("readAloudChk").checked = !!settings.readAloud;
 }
 
 function openSettings() {
@@ -1488,6 +1598,7 @@ function bindEvents() {
 
   $("stopBtn").addEventListener("click", function () {
     if (activeAbort) activeAbort.abort();
+    cancelSpeech();
   });
 
   document.querySelectorAll(".chip[data-prompt]").forEach(function (chip) {
@@ -1545,8 +1656,19 @@ function bindEvents() {
       : "Thinking mode off.");
   });
 
+  $("micBtn").addEventListener("click", function () { toggleDictation(); });
+  $("readAloudChk").addEventListener("change", async function () {
+    settings.readAloud = this.checked;
+    if (!this.checked) cancelSpeech();
+    await storageSet({ ds_settings: settings });
+    setStatus(this.checked
+      ? "Read replies aloud on — new AI replies will be spoken."
+      : "Read replies aloud off.");
+  });
+
   $("clearChatBtn").addEventListener("click", async function () {
     if (generating) return;
+    cancelSpeech();
     messages = [];
     forceIncludeNext = !!pageContext;
     await storageRemove([STORAGE_KEYS.messages]);

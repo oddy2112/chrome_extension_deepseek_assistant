@@ -95,6 +95,10 @@
         <input id="thinkingChk" type="checkbox">
         <span>Thinking</span>
       </label>
+      <label class="check-row" title="Read each AI reply aloud with your system voice. Tick off, or press Stop, to silence it.">
+        <input id="readAloudChk" type="checkbox">
+        <span>Read replies aloud</span>
+      </label>
       <button id="clearChatBtn" class="small-btn" type="button" title="Clear the conversation (keeps the API key and cost stats)">Clear chat</button>
     </div>
 
@@ -102,6 +106,7 @@
       <label class="sr-only" for="questionInput">Your question about the page</label>
       <textarea id="questionInput" rows="2" maxlength="4000" placeholder="Ask about this page…  (Enter to send, Shift+Enter for a new line)"></textarea>
       <div class="composer-actions">
+        <button id="micBtn" class="mic-btn" type="button" aria-pressed="false" title="Dictate your question (Chrome speech recognition)">&#127908; Talk</button>
         <button id="stopBtn" class="stop-btn" type="button" hidden>Stop</button>
         <button id="sendBtn" class="send-btn" type="submit">Send</button>
       </div>

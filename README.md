@@ -88,6 +88,16 @@ Security properties:
   rendered `innerText`, then the meta description, and finally the page
   title — so *Debate page* and friends still ground on something and
   tell you what could not be read, instead of failing outright.
+- **🎤 Talk** (next to the input box) dictates your question using
+  Chrome's built-in speech recognition — tap it, speak, tap again to
+  stop; the text lands in the input box for editing before you send.
+  Recording happens only while it is active.
+- **Read replies aloud** tick box (toolbar) speaks each new AI reply
+  with your system voice (Markdown formatting stripped). Unticking,
+  pressing Stop, sending a new question, or clearing the chat silences
+  it. The choice is remembered in settings.
+- The panel layout is compact: slimmer quick-action chips (more per
+  row), tighter message bubbles, bars, and settings rows.
 - **Stop** cancels an in-flight request immediately via `AbortController`.
 - **Copy response** copies any AI reply. **Clear chat** wipes the
   conversation (key and cost stats are kept).
